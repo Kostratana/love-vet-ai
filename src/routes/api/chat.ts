@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { createOpenAI } from "@ai-sdk/openai";
-import { streamText } from "ai";
+import { geminiText, mediaPart, type Turn } from "@/lib/gemini.server";
+import { GatewayError } from "@/lib/ai.server";
 import { z } from "zod";
 
 const SYSTEM = `You are Love Vet AI, a conversational veterinary appointment coordinator (concierge) for a DEMO clinic directory.
@@ -40,14 +40,9 @@ export const Route = createFileRoute("/api/chat")({
       POST: async ({ request }) => {
         const parsed = Body.safeParse(await request.json().catch(() => null));
         if (!parsed.success) return new Response("Invalid request", { status: 400 });
-        const apiKey = process.env["LOVABLE_API_KEY"];
+        const apiKey = process.env["GEMINI_API_KEY"];
         if (!apiKey) return new Response("Assistant is not configured", { status: 500 });
 
-        const provider = createOpenAI({
-          baseURL: "https://ai.gateway.lovable.dev/v1",
-          apiKey,
-          headers: { "Lovable-API-Key": apiKey, "X-Lovable-AIG-SDK": "vercel-ai-sdk" },
-        });
         let grounded = "";
         try {
           const { groundedContext } = await import("@/lib/retrieval.server");
@@ -62,27 +57,17 @@ export const Route = createFileRoute("/api/chat")({
             if (rows?.length) grounded += `\n\n[Previously mentioned stored providers — these records EXIST]\n${rows.map((r) => `${r.name} — ${r.title}; specialty ${r.specialty.replace(/_/g, " ")}; species ${r.species.join(", ")}; problems seen ${r.conditions.join(", ")}`).join("\n")}`;
           }
         } catch { /* no retrieval: assistant must say facts are unavailable */ }
-        const result = streamText({
-          model: provider.responses("openai/gpt-6-astra"),
-          system: `${SYSTEM}\n\nRETRIEVED CLINIC DATA (DEMO / fictional clinic; the only allowed source of clinic facts):\n${grounded || "(nothing relevant retrieved)"}`,
-          messages: parsed.data.messages.map((m) =>
-            m.role === "user" && m.images?.length
-              ? { role: "user" as const, content: [{ type: "text" as const, text: m.content }, ...m.images.map((u) => ({ type: "image" as const, image: new URL(u) }))] }
-              : { role: m.role, content: m.content },
-          ),
-          abortSignal: request.signal,
-          maxRetries: 0,
-          providerOptions: {
-            openai: {
-              store: false,
-              forceReasoning: true,
-              reasoningEffort: "low",
-              reasoningSummary: "auto",
-              include: ["reasoning.encrypted_content"],
-            },
-          },
-        });
-        return result.toTextStreamResponse({ headers: { "Cache-Control": "no-cache, no-transform" } });
+        try {
+          const messages = await Promise.all(parsed.data.messages.map(async (message): Promise<Turn> => ({
+            role: message.role === "user" ? "user" : "model",
+            parts: [{ text: message.content }, ...await Promise.all((message.role === "user" ? message.images ?? [] : []).map((url) => mediaPart(url, request.signal)))],
+          })));
+          const system = `${SYSTEM}\n\nRETRIEVED CLINIC DATA (DEMO / fictional clinic):\n${grounded || "(nothing relevant retrieved)"}`;
+          const result = await geminiText(messages, system, request.signal);
+          return new Response(result, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-cache" } });
+        } catch (error) {
+          return new Response(error instanceof GatewayError ? error.message : "The assistant is temporarily unavailable.", { status: error instanceof GatewayError ? error.status : 502 });
+        }
       },
     },
   },

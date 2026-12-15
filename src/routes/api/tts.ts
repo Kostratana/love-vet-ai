@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
-import { GATEWAY, TTS_MODEL, apiKey, friendly } from "@/lib/ai.server";
+import { GatewayError } from "@/lib/ai.server";
+import { gemini } from "@/lib/gemini.server";
 
 const Body = z.object({ text: z.string().min(1).max(4000) });
 
@@ -13,22 +14,27 @@ export const Route = createFileRoute("/api/tts")({
         if (!parsed.success) return Response.json({ error: "Nothing to read aloud." }, { status: 400 });
         // Strip markdown markers so they are not spoken.
         const text = parsed.data.text.replace(/\*\*|__|`|^#+\s*/gm, "").replace(/^\s*[-*]\s+/gm, "").trim();
-        const res = await fetch(`${GATEWAY}/audio/speech`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${apiKey()}`, "Content-Type": "application/json" },
-          body: JSON.stringify({
-            model: TTS_MODEL,
-            contents: [{ role: "user", parts: [{ text: `Read this aloud warmly and clearly, in the language it is written in:\n\n${text}` }] }],
+        try {
+          const result = await gemini("gemini-3.8-flash-tts", "generateContent", {
+            contents: [{ role: "user", parts: [{ text: `Read this aloud clearly in its original language:\n\n${text}` }] }],
             generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } } },
-            stream_format: "audio",
-          }),
-          signal: request.signal,
-        }).catch(() => null);
-        if (!res || !res.ok || !res.body) {
-          if (res) console.error("tts failed", res.status, await res.text().catch(() => ""));
-          return Response.json({ error: res ? friendly(res.status) : "Audio is unavailable right now." }, { status: res?.status ?? 502 });
+          }, request.signal);
+          const audio = result.candidates?.[0]?.content?.parts?.find((p: { inlineData?: object }) => p.inlineData)?.inlineData;
+          if (!audio?.data || !/^audio\/L16/i.test(audio.mimeType)) throw new GatewayError(502, "No supported audio was returned.");
+          const pcm = Buffer.from(audio.data, "base64");
+          const rate = Number(/rate=(\d+)/i.exec(audio.mimeType)?.[1] ?? 24000);
+          const wav = Buffer.alloc(44 + pcm.length);
+          wav.write("RIFF"); wav.writeUInt32LE(36 + pcm.length, 4);
+          wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16);
+          wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+          wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28);
+          wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+          wav.write("data", 36); wav.writeUInt32LE(pcm.length, 40);
+          pcm.copy(wav, 44);
+          return new Response(new Uint8Array(wav), { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-cache" } });
+        } catch (error) {
+          return Response.json({ error: error instanceof GatewayError ? error.message : "Audio is unavailable right now." }, { status: error instanceof GatewayError ? error.status : 502 });
         }
-        return new Response(res.body, { status: 200, headers: { "Content-Type": res.headers.get("content-type") ?? "audio/wav", "Cache-Control": "no-cache" } });
       },
     },
   },
