@@ -19,7 +19,7 @@ export const Route = createFileRoute("/api/transcribe")({
           const text = await geminiText([{ role: "user", parts: [
             { text: "Transcribe this recording verbatim in the original language. Output only the transcript, or [NO SPEECH] if there is no speech." },
             binaryPart(type, await file.arrayBuffer()),
-          ] }], undefined, request.signal);
+          ] }], undefined, request.signal, false, "gemini-3.5-flash-lite");
           if (text === "[NO SPEECH]") return Response.json({ error: "No speech was detected." }, { status: 422 });
           return Response.json({ text });
         } catch (error) {

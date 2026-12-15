@@ -47,7 +47,7 @@ export const Route = createFileRoute("/api/chat")({
         try {
           const { groundedContext } = await import("@/lib/retrieval.server");
           const lastUser = [...parsed.data.messages].reverse().find((m) => m.role === "user")?.content ?? "";
-          const contextDeadline = AbortSignal.timeout(3500);
+          const contextDeadline = AbortSignal.timeout(1500);
           const { context } = await Promise.race([
             groundedContext(lastUser.slice(0, 2000), { withSlots: true }),
             new Promise<{ context: string }>((resolve) => {
@@ -69,7 +69,7 @@ export const Route = createFileRoute("/api/chat")({
             parts: [{ text: message.content }, ...await Promise.all((message.role === "user" ? message.images ?? [] : []).map((url) => mediaPart(url, request.signal)))],
           })));
           const system = `${SYSTEM}\n\nRETRIEVED CLINIC DATA (DEMO / fictional clinic):\n${grounded || "(nothing relevant retrieved)"}`;
-          const result = await geminiText(messages, system, request.signal);
+          const result = await geminiText(messages, system, request.signal, false, "gemini-3.5-flash-lite");
           return new Response(result, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-cache" } });
         } catch (error) {
           return new Response(error instanceof GatewayError ? error.message : "The assistant is temporarily unavailable.", { status: error instanceof GatewayError ? error.status : 502 });

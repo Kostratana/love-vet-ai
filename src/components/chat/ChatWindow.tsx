@@ -79,7 +79,7 @@ export function ChatWindow({ threadId }: { threadId: string | null }) {
   useEffect(() => {
     const el = listRef.current;
     if (el && nearBottom.current) el.scrollTop = el.scrollHeight;
-  }, [messages.length, lastLen, triage, status]);
+  }, [messages.length, lastLen]);
 
   function addFiles(files: FileList | null, kind: "photo" | "video") {
     if (!files) return;
@@ -168,7 +168,7 @@ export function ChatWindow({ threadId }: { threadId: string | null }) {
     setStatus("Transcribing your voice message…");
     const fd = new FormData();
     fd.append("file", new File([v.file], v.name || "voice-message.wav", { type: v.mime || "audio/wav" }));
-    const res = await fetch("/api/transcribe", { method: "POST", body: fd });
+    const res = await fetch("/api/transcribe", { method: "POST", body: fd, signal: AbortSignal.timeout(25000) });
     const j = (await res.json().catch(() => ({}))) as { text?: string; error?: string };
     if (!res.ok || !j.text) throw new Error(j.error ?? "The voice message could not be transcribed.");
     return j.text;
@@ -243,7 +243,7 @@ export function ChatWindow({ threadId }: { threadId: string | null }) {
       }));
       const aid = crypto.randomUUID();
       setMessages((m) => [...m, { id: aid, role: "assistant", content: "", attachments: [], created_at: new Date().toISOString() }]);
-      const res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages: payload }) });
+      const res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages: payload }), signal: AbortSignal.timeout(25000) });
       if (!res.ok || !res.body) {
         throw new Error(res.status === 429 ? "The assistant is busy right now. Please try again in a moment." : res.status === 402 ? "The assistant is temporarily unavailable (AI credits exhausted)." : "The assistant could not reply. Please try again.");
       }
@@ -326,7 +326,7 @@ export function ChatWindow({ threadId }: { threadId: string | null }) {
         </div>
       </header>
 
-      <div ref={listRef} onScroll={(e) => { const el = e.currentTarget; nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; }} className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:none] px-3 py-6 sm:px-8">
+      <div ref={listRef} onScroll={(e) => { const el = e.currentTarget; nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120; }} className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 py-6 sm:px-8">
         <div className="mx-auto max-w-3xl space-y-6">
           <AssistantBubble text={OPENING_MESSAGE} />
           {loadingThread && <p role="status" className="text-center text-xs text-graphite">Loading your conversation…</p>}

@@ -33,20 +33,20 @@ export async function gemini(
     method: "POST",
     headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
     body: JSON.stringify(body),
-    ...(signal ? { signal } : {}),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(18000)]) : AbortSignal.timeout(18000),
   });
   if (!response.ok) throw new GatewayError(response.status, friendly(response.status));
   return response.json();
 }
 
-export async function geminiText(contents: Turn[], system?: string, signal?: AbortSignal, json = false) {
+export async function geminiText(contents: Turn[], system?: string, signal?: AbortSignal, json = false, model = multimodalModel) {
   const body = {
     contents,
     ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
     ...(json ? { generationConfig: { responseMimeType: "application/json" } } : {}),
   };
-  const result = await gemini(multimodalModel, "generateContent", body, signal).catch((error) => {
-    if (!(error instanceof GatewayError) || error.status !== 503) throw error;
+  const result = await gemini(model, "generateContent", body, signal).catch((error) => {
+    if (model === "gemini-3.5-flash-lite" || !(error instanceof GatewayError) || error.status !== 503) throw error;
     return gemini("gemini-3.5-flash-lite", "generateContent", body, signal);
   });
   const text = (result.candidates?.[0]?.content?.parts as { text?: string; thought?: boolean }[] | undefined)
