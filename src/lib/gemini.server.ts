@@ -40,11 +40,15 @@ export async function gemini(
 }
 
 export async function geminiText(contents: Turn[], system?: string, signal?: AbortSignal, json = false) {
-  const result = await gemini(multimodalModel, "generateContent", {
+  const body = {
     contents,
     ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
     ...(json ? { generationConfig: { responseMimeType: "application/json" } } : {}),
-  }, signal);
+  };
+  const result = await gemini(multimodalModel, "generateContent", body, signal).catch((error) => {
+    if (!(error instanceof GatewayError) || error.status !== 503) throw error;
+    return gemini("gemini-3.5-flash-lite", "generateContent", body, signal);
+  });
   const text = (result.candidates?.[0]?.content?.parts as { text?: string; thought?: boolean }[] | undefined)
     ?.filter((part) => !part.thought).map((part) => part.text ?? "").join("").trim();
   if (!text) throw new GatewayError(502, "The assistant returned no text.");

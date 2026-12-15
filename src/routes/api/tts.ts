@@ -20,8 +20,15 @@ export const Route = createFileRoute("/api/tts")({
             generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } } },
           }, request.signal);
           const audio = result.candidates?.[0]?.content?.parts?.find((p: { inlineData?: object }) => p.inlineData)?.inlineData;
-          if (!audio?.data || !/^audio\/L16/i.test(audio.mimeType)) throw new GatewayError(502, "No supported audio was returned.");
+          if (!audio?.data) throw new GatewayError(502, "No audio was returned.");
           const pcm = Buffer.from(audio.data, "base64");
+          if (pcm.toString("ascii", 0, 4) === "RIFF" && pcm.toString("ascii", 8, 12) === "WAVE") {
+            return new Response(new Uint8Array(pcm), { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-cache" } });
+          }
+          if (!/^audio\/(L16|pcm|raw)(?:;|$)/i.test(audio.mimeType)) {
+            console.error("Unexpected Gemini speech format", audio.mimeType);
+            throw new GatewayError(502, "No supported audio was returned.");
+          }
           const rate = Number(/rate=(\d+)/i.exec(audio.mimeType)?.[1] ?? 24000);
           const wav = Buffer.alloc(44 + pcm.length);
           wav.write("RIFF"); wav.writeUInt32LE(36 + pcm.length, 4);
