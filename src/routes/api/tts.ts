@@ -16,7 +16,7 @@ export const Route = createFileRoute("/api/tts")({
         const text = parsed.data.text.replace(/\*\*|__|`|^#+\s*/gm, "").replace(/^\s*[-*]\s+/gm, "").trim();
         try {
           const result = await gemini("gemini-3.8-flash-tts", "generateContent", {
-            contents: [{ role: "user", parts: [{ text: `Read this aloud clearly in its original language:\n\n${text}` }] }],
+            contents: [{ role: "user", parts: [{ text }] }],
             generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } } },
           }, request.signal);
           const audio = result.candidates?.[0]?.content?.parts?.find((p: { inlineData?: object }) => p.inlineData)?.inlineData;

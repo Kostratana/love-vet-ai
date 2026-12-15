@@ -47,7 +47,13 @@ export const Route = createFileRoute("/api/chat")({
         try {
           const { groundedContext } = await import("@/lib/retrieval.server");
           const lastUser = [...parsed.data.messages].reverse().find((m) => m.role === "user")?.content ?? "";
-          const { context } = await groundedContext(lastUser.slice(0, 2000), { withSlots: true });
+          const contextDeadline = AbortSignal.timeout(3500);
+          const { context } = await Promise.race([
+            groundedContext(lastUser.slice(0, 2000), { withSlots: true }),
+            new Promise<{ context: string }>((resolve) => {
+              contextDeadline.addEventListener("abort", () => resolve({ context: "" }), { once: true });
+            }),
+          ]);
           grounded = context;
           // Keep earlier-named stored providers in context so the assistant never "un-names" a real record.
           const named = [...new Set(parsed.data.messages.filter((m) => m.role === "assistant").flatMap((m) => m.content.match(/Dr\.\s+[A-Z][\w'-]+(?:\s+[A-Z][\w'-]+)?/g) ?? []))].slice(0, 6);
